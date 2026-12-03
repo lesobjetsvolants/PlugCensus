@@ -256,15 +256,12 @@ class App:
         self.settings=load_settings()
         self.root_dir=tk.StringVar(value=self.settings.get('project_folder',''))
         self.status=tk.StringVar(value='Choose a folder containing REAPER projects (.rpp).')
-        self.rows=[]; self.project_files=[]; self.plugin_map={}; self.installed=[]; self.scan_queue=queue.Queue(); self.scanning_projects=False; self.scanning_installed=False; self.status_parts={'projects':'','installed':''}; self.vst_cache=load_reaper_vst_cache()
-        self.sort_column='count'; self.sort_reverse=True
-        saved_dirs=self.settings.get('plugin_folders')
-        self.plugin_dirs=[d for d in saved_dirs if isinstance(d,str)] if isinstance(saved_dirs,list) else default_plugin_dirs()
-        self.sort_column=self.settings.get('sort_column','count') if self.settings.get('sort_column') in ('count','name') else 'count'
-        self.sort_reverse=bool(self.settings.get('sort_reverse',self.sort_column=='count'))
-        self.installed_sort_column=self.settings.get('installed_sort_column','name') if self.settings.get('installed_sort_column') in ('name','uses','status','format') else 'name'
-        self.installed_sort_reverse=bool(self.settings.get('installed_sort_reverse',False))
-        self.search_var=tk.StringVar(); self._plugins_hidden=set(); self._filter_job=None
+        self.rows=[]; self.project_files=[]; self.plugin_map={}; self.installed=[]; self.inventory=[]; self.inventory_by_iid={}; self.scan_queue=queue.Queue(); self.scanning_projects=False; self.scanning_installed=False; self.status_parts={'projects':'','installed':''}; self.vst_cache=load_reaper_vst_cache()
+        self.inventory_sort_column=self.settings.get('inventory_sort_column','uses')
+        if self.inventory_sort_column not in ('name','uses','installed','format'): self.inventory_sort_column='uses'
+        self.inventory_sort_reverse=bool(self.settings.get('inventory_sort_reverse',True))
+        self.search_var=tk.StringVar(); self._filter_job=None
+        self.search_var=tk.StringVar(); self._filter_job=None
         top=ttk.Frame(root,padding=10); top.pack(fill='x')
         ttk.Label(top,text='Project folder:').pack(side='left')
         ttk.Entry(top,textvariable=self.root_dir).pack(side='left',fill='x',expand=True,padx=6)
@@ -280,26 +277,21 @@ class App:
         self.search_var.trace_add('write',lambda *_:self.schedule_filter())
         self.search_entry.bind('<Escape>',lambda e:self.clear_search())
         root.bind('<Control-f>',self.focus_search)
-        self.tabs=ttk.Notebook(left); self.tabs.pack(fill='both',expand=True)
-        used_tab=ttk.Frame(self.tabs); installed_tab=ttk.Frame(self.tabs)
-        self.tabs.add(used_tab,text='Used in projects'); self.tabs.add(installed_tab,text='Installed')
-        ttk.Label(used_tab,text='Project plugins (click for details)').pack(anchor='w')
-        self.plugins=ttk.Treeview(used_tab,columns=('count',),show='tree headings',selectmode='browse')
-        self.plugins.heading('#0',text='Plugin',command=lambda:self.sort_plugins('name')); self.plugins.heading('count',text='Uses',command=lambda:self.sort_plugins('count'))
-        self.plugins.column('#0',width=270); self.plugins.column('count',width=60,anchor='center')
-        self.plugins.pack(fill='both',expand=True); self.plugins.bind('<<TreeviewSelect>>',self.select_used_plugin)
-        inst_top=ttk.Frame(installed_tab); inst_top.pack(fill='x')
-        ttk.Label(inst_top,text='Installed plugin folders (add custom locations)').pack(anchor='w')
-        self.dir_list=tk.Listbox(installed_tab,height=5); self.dir_list.pack(fill='x',expand=False,pady=3)
+        folders=ttk.LabelFrame(left,text='Installed plugin folders',padding=6); folders.pack(fill='x',pady=(0,6))
+        self.dir_list=tk.Listbox(folders,height=3,exportselection=False); self.dir_list.pack(fill='x')
         for folder in self.plugin_dirs: self.dir_list.insert('end',folder)
-        dir_buttons=ttk.Frame(installed_tab); dir_buttons.pack(fill='x')
+        dir_buttons=ttk.Frame(folders); dir_buttons.pack(fill='x',pady=(4,0))
         ttk.Button(dir_buttons,text='Add folder…',command=self.add_plugin_dir).pack(side='left')
         ttk.Button(dir_buttons,text='Remove selected',command=self.remove_plugin_dir).pack(side='left',padx=4)
-        ttk.Label(installed_tab,text='Inventory (select for path details)').pack(anchor='w',pady=(6,0))
-        self.inst_tree=ttk.Treeview(installed_tab,columns=('uses','status','format'),show='tree headings',selectmode='browse')
-        self.inst_tree.heading('#0',text='Plugin / file',command=lambda:self.sort_installed('name')); self.inst_tree.heading('uses',text='Uses',command=lambda:self.sort_installed('uses')); self.inst_tree.heading('status',text='Status',command=lambda:self.sort_installed('status')); self.inst_tree.heading('format',text='Format',command=lambda:self.sort_installed('format'))
-        self.inst_tree.column('#0',width=200); self.inst_tree.column('uses',width=55,anchor='center'); self.inst_tree.column('status',width=125); self.inst_tree.column('format',width=125)
-        self.inst_tree.pack(fill='both',expand=True); self.inst_tree.bind('<<TreeviewSelect>>',self.select_installed_plugin)
+        ttk.Label(left,text='Plugin inventory (select an entry for details)').pack(anchor='w',pady=(0,4))
+        self.plugins=ttk.Treeview(left,columns=('uses','installed','format'),show='tree headings',selectmode='browse')
+        self.plugins.heading('#0',text='Plugin',command=lambda:self.sort_inventory('name'))
+        self.plugins.heading('uses',text='Uses',command=lambda:self.sort_inventory('uses'))
+        self.plugins.heading('installed',text='Installed',command=lambda:self.sort_inventory('installed'))
+        self.plugins.heading('format',text='Format',command=lambda:self.sort_inventory('format'))
+        self.plugins.column('#0',width=220); self.plugins.column('uses',width=55,anchor='center')
+        self.plugins.column('installed',width=70,anchor='center'); self.plugins.column('format',width=100)
+        self.plugins.pack(fill='both',expand=True); self.plugins.bind('<<TreeviewSelect>>',self.select_plugin)
         ttk.Label(right,text='Project occurrences / plugin details  (double-click or right-click a row: open location)').pack(anchor='w')
         cols=('project','track','chain','format')
         self.details=ttk.Treeview(right,columns=cols,show='headings')
@@ -313,12 +305,11 @@ class App:
         right_click=['<Button-3>']+(['<Button-2>'] if sys.platform=='darwin' else [])
         for seq in right_click:
             self.details.bind(seq,lambda e:self.popup_path_menu(e,self.details,self.details_paths.get))
-            self.inst_tree.bind(seq,lambda e:self.popup_path_menu(e,self.inst_tree,self.path_for_installed_row))
-            self.plugins.bind(seq,lambda e:self.popup_path_menu(e,self.plugins,self.path_for_used_row))
+            self.plugins.bind(seq,lambda e:self.popup_path_menu(e,self.plugins,self.path_for_plugin_row))
         self.details.bind('<Double-1>',self.open_details_location)
         bottom=ttk.Frame(root,padding=(10,4)); bottom.pack(fill='x')
         self.csv_btn=ttk.Button(bottom,text='Export project report CSV…',command=self.export_csv); self.csv_btn.pack(side='left')
-        self.inst_csv_btn=ttk.Button(bottom,text='Export installed inventory CSV…',command=self.export_installed_csv); self.inst_csv_btn.pack(side='left',padx=6)
+        self.inventory_csv_btn=ttk.Button(bottom,text='Export inventory CSV…',command=self.export_inventory_csv); self.inventory_csv_btn.pack(side='left',padx=6)
         self.txt_btn=ttk.Button(bottom,text='Export plugin list TXT…',command=self.export_txt); self.txt_btn.pack(side='left')
         ttk.Label(bottom,textvariable=self.status).pack(side='left',padx=12)
         bars=ttk.Frame(root); bars.pack(fill='x',padx=10,pady=(0,8))
@@ -327,99 +318,50 @@ class App:
         ttk.Label(bars,text='Installed').pack(side='left')
         self.inst_progress=ttk.Progressbar(bars,mode='determinate'); self.inst_progress.pack(side='left',fill='x',expand=True,padx=(4,0))
         ttk.Label(root,text='Read-only scan. Matches prefer plugin IDs/library names; names are fallback only. No project files are changed.',foreground='#666').pack(anchor='w',padx=10,pady=(0,8))
-        self.update_sort_headings()
+        self.update_inventory_headings()
         self.root.protocol('WM_DELETE_WINDOW', self.on_close)
         self.root.after(100,self.poll_queue)
     def save_settings(self):
         save_settings({
             'project_folder': self.root_dir.get().strip(),
             'plugin_folders': list(self.plugin_dirs),
-            'sort_column': self.sort_column,
-            'sort_reverse': self.sort_reverse,
-            'installed_sort_column': self.installed_sort_column,
-            'installed_sort_reverse': self.installed_sort_reverse,
+            'inventory_sort_column': self.inventory_sort_column,
+            'inventory_sort_reverse': self.inventory_sort_reverse,
         })
-    def sort_installed(self, column):
-        # Clicking the active heading reverses its order; a new column starts ascending.
-        if self.installed_sort_column == column:
-            self.installed_sort_reverse = not self.installed_sort_reverse
+    def sort_inventory(self,column):
+        if self.inventory_sort_column==column: self.inventory_sort_reverse=not self.inventory_sort_reverse
         else:
-            self.installed_sort_column = column
-            self.installed_sort_reverse = False
-        self.populate_installed()
-        self.update_installed_sort_headings()
+            self.inventory_sort_column=column
+            self.inventory_sort_reverse=(column=='uses')
+        self.populate_inventory()
         self.save_settings()
 
-    def update_installed_sort_headings(self):
-        labels = {'name': 'Plugin / file', 'uses': 'Uses', 'status': 'Status', 'format': 'Format'}
-        for column, label in labels.items():
-            arrow = ''
-            if self.installed_sort_column == column:
-                arrow = ' ▼' if self.installed_sort_reverse else ' ▲'
-            tree_column = '#0' if column == 'name' else column
-            self.inst_tree.heading(tree_column, text=label + arrow,
-                                   command=lambda c=column: self.sort_installed(c))
+    def update_inventory_headings(self):
+        labels={'name':'Plugin','uses':'Uses','installed':'Installed','format':'Format'}
+        for column,label in labels.items():
+            arrow=''
+            if self.inventory_sort_column==column: arrow=' ▼' if self.inventory_sort_reverse else ' ▲'
+            tree_column='#0' if column=='name' else column
+            self.plugins.heading(tree_column,text=label+arrow,command=lambda c=column:self.sort_inventory(c))
 
-    def installed_sort_key(self, item, column):
-        if column == 'name':
-            return item.get('name', '').casefold()
-        if column == 'status':
-            return item.get('status', '').casefold()
-        if column == 'format':
-            return item.get('format', '').casefold()
-        uses = self.installed_usage_count(item)
-        # Keep unknown counts ('?' / '…') after numeric counts in either direction.
-        try:
-            return (0, int(uses))
-        except (ValueError, TypeError):
-            return (1, str(uses))
-
-    def ordered_installed(self):
-        column = self.installed_sort_column
-        items = list(self.installed)
-        if column == 'uses':
-            known = [x for x in items if isinstance(self.installed_sort_key(x, column)[1], int)]
-            unknown = [x for x in items if x not in known]
-            known.sort(key=lambda x: self.installed_sort_key(x, column)[1],
-                       reverse=self.installed_sort_reverse)
-            unknown.sort(key=lambda x: x.get('name', '').casefold())
-            return known + unknown
-        return sorted(items, key=lambda x: self.installed_sort_key(x, column),
-                      reverse=self.installed_sort_reverse)
+    def ordered_inventory(self):
+        col=self.inventory_sort_column
+        def key(x):
+            if col=='name': return x.get('name','').casefold()
+            if col=='uses': return x.get('uses',0)
+            if col=='installed': return x.get('installed',False)
+            return x.get('format','').casefold()
+        return sorted(self.inventory,key=key,reverse=self.inventory_sort_reverse)
 
     def on_close(self):
         self.save_settings()
         self.root.destroy()
-    def sort_plugins(self, column):
-        # Clicking the same heading toggles direction; a new heading starts ascending.
-        if self.sort_column == column:
-            self.sort_reverse = not self.sort_reverse
-        else:
-            self.sort_column = column
-            self.sort_reverse = (column == 'count')  # usage: highest first by default
-        self.apply_plugin_sort()
-        self.update_sort_headings()
-        self.save_settings()
-    def apply_plugin_sort(self):
-        # Include items currently hidden by the search filter so they can reappear.
-        children=list(self.plugins.get_children(''))+list(self._plugins_hidden)
-        def name_key(iid):
-            return self.plugins.item(iid,'text').lower()
-        def count_key(iid):
-            values=self.plugins.item(iid,'values')
-            try: return int(values[0])
-            except (ValueError,TypeError,IndexError): return -1
-        # Stable tie-break: alphabetical order for equal usage counts.
-        if self.sort_column == 'count':
-            ordered=sorted(children,key=name_key)
-            ordered=sorted(ordered,key=count_key,reverse=self.sort_reverse)
-        else:
-            ordered=sorted(children,key=name_key,reverse=self.sort_reverse)
-        for iid in ordered:
-            if self.plugin_matches(self.plugins.item(iid,'text')):
-                self.plugins.move(iid,'', 'end'); self._plugins_hidden.discard(iid)
-            else:
-                self.plugins.detach(iid); self._plugins_hidden.add(iid)
+    def apply_inventory_sort(self):
+        for item in self.ordered_inventory():
+            iid=item['_iid']
+            if self.plugin_matches(item['name']): self.plugins.move(iid,'','end')
+            else: self.plugins.detach(iid)
+
     def plugin_matches(self,name):
         """Case-insensitive search: every word must appear, or the compact forms must match."""
         q=self.search_var.get().strip().lower()
@@ -435,17 +377,11 @@ class App:
         self._filter_job=self.root.after(150,self.apply_filter)
     def apply_filter(self):
         self._filter_job=None
-        self.apply_plugin_sort()
-        if self.installed: self.populate_installed()
+        self.populate_inventory()
     def clear_search(self):
         self.search_var.set(''); self.search_entry.focus_set()
     def focus_search(self,event=None):
         self.search_entry.focus_set(); self.search_entry.select_range(0,'end'); return 'break'
-    def update_sort_headings(self):
-        name_label='Plugin' + (' ▲' if self.sort_column=='name' and not self.sort_reverse else ' ▼' if self.sort_column=='name' else '')
-        count_label='Uses' + (' ▲' if self.sort_column=='count' and not self.sort_reverse else ' ▼' if self.sort_column=='count' else '')
-        self.plugins.heading('#0',text=name_label,command=lambda:self.sort_plugins('name'))
-        self.plugins.heading('count',text=count_label,command=lambda:self.sort_plugins('count'))
     def browse(self):
         if self.scanning_projects: return
         initial=self.root_dir.get().strip() or str(Path.home())
@@ -470,8 +406,8 @@ class App:
         if not d.is_dir(): messagebox.showerror('Folder required','Choose a valid project folder first.'); return
         self.save_settings()  # Remember this folder as soon as the user starts a scan.
         self.rows=[]; self.project_files=[]; self.plugin_map={}
-        self.plugins.delete(*self.plugins.get_children(),*self._plugins_hidden); self._plugins_hidden.clear()
-        self.details.delete(*self.details.get_children())
+        self.plugins.delete(*self.plugins.get_children()); self.inventory=[]; self.inventory_by_iid.clear()
+        self.populate_inventory(); self.details.delete(*self.details.get_children())
         self.scan_errors=[]; self.scanning_projects=True; self.refresh_buttons()
         self.progress.config(mode='indeterminate',maximum=100,value=0); self.progress.start(10)
         self.set_status('projects','Searching for .rpp projects…')
@@ -492,8 +428,7 @@ class App:
         dirs=list(self.plugin_dirs)
         if not dirs: messagebox.showinfo('Folders required','Add at least one plugin folder.'); return
         self.scanning_installed=True; self.refresh_buttons()
-        self.installed=[]; self.drop_zero_candidates()
-        self.inst_tree.delete(*self.inst_tree.get_children()); self.details.delete(*self.details.get_children())
+        self.installed=[]; self.details.delete(*self.details.get_children()); self.populate_inventory()
         self.inst_progress.config(mode='indeterminate',maximum=100,value=0); self.inst_progress.start(10)
         self.set_status('installed','Scanning plugin folders…')
         threading.Thread(target=self.scan_installed_worker,args=(dirs,),daemon=True).start()
@@ -520,20 +455,16 @@ class App:
         # Each scan only locks the controls that depend on it, so the other one stays usable.
         off=lambda busy:'disabled' if busy else 'normal'
         for b in (self.scan_btn,self.browse_btn,self.csv_btn,self.txt_btn): b.config(state=off(self.scanning_projects))
-        for b in (self.scan_inst_btn,self.inst_csv_btn): b.config(state=off(self.scanning_installed))
+        for b in (self.scan_inst_btn,self.inventory_csv_btn): b.config(state=off(self.scanning_installed))
     def set_status(self,part,text):
         # One status line shared by the two scans: "<projects> | <installed>".
         self.status_parts[part]=text
         self.status.set('   |   '.join(t for t in (self.status_parts['projects'],self.status_parts['installed']) if t))
-    def installed_summary(self):
-        used=sum(1 for x in self.installed if x['status'].startswith('Used'))
-        possible=sum(1 for x in self.installed if x['status'].startswith('Possible'))
-        unmatched=sum(1 for x in self.installed if x['status']=='No identity match')
-        return f'Installed: {len(self.installed)} entries · {used} matched · {possible} possible · {unmatched} unmatched'
-    def drop_zero_candidates(self,keep=()):
-        for iid in [*self.plugins.get_children(''),*self._plugins_hidden]:
-            if iid.startswith('zero::') and iid not in keep:
-                self.plugins.delete(iid); self._plugins_hidden.discard(iid)
+    def inventory_summary(self):
+        installed=sum(1 for x in self.inventory if x.get('installed'))
+        used=sum(1 for x in self.inventory if x.get('uses',0)>0)
+        return f'Inventory: {len(self.inventory)} plugins · {installed} installed · {used} used in projects'
+
     def finish_error(self,which,message):
         if which=='projects':
             self.scanning_projects=False; self.progress.stop(); self.progress.config(mode='determinate',value=0)
@@ -555,11 +486,8 @@ class App:
                     else:
                         self.rows.extend(occ); self.project_files.append(p)
                         for row in occ:
-                            key=row.get('plugin_key',row['plugin']); current=self.plugin_map.setdefault(key,[]); current.append(row); count=len(current)
-                            display=row['plugin']
-                            if self.plugins.exists(key): self.plugins.item(key,text=display,values=(count,))
-                            else: self.plugins.insert('', 'end',iid=key,text=display,values=(count,))
-                        self.apply_plugin_sort()
+                            key=row.get('plugin_key',row['plugin']); self.plugin_map.setdefault(key,[]).append(row)
+                        self.populate_inventory()
                     self.progress.config(value=i); self.set_status('projects',f'Scanning project {i}/{total}: {p.name} · {len(self.plugin_map)} plugin names found')
                 elif kind=='project_done':
                     _,total,errors=msg; self.finish_project_scan(total,errors)
@@ -569,7 +497,7 @@ class App:
                     self.installed=msg[1]; self.finish_installed_scan()
                 elif kind=='fatal': self.finish_error(msg[1],msg[2])
         except queue.Empty: pass
-        self.update_sort_headings()
+        self.update_inventory_headings()
         self.root.protocol('WM_DELETE_WINDOW', self.on_close)
         self.root.after(100,self.poll_queue)
     def finish_project_scan(self,total,errors):
@@ -580,96 +508,81 @@ class App:
         elif errors: messagebox.showwarning('Scan finished with errors','Some files could not be read:\n\n'+'\n'.join(errors[:8]))
         if self.installed:
             compare_installed(self.installed,self.rows)
-            self.populate_installed()
-            self.populate_project_plugin_list()
-            self.set_status('installed',self.installed_summary())
+            self.populate_inventory()
+            self.set_status('installed',self.inventory_summary())
     def finish_installed_scan(self):
         self.scanning_installed=False; self.inst_progress.stop(); self.inst_progress.config(mode='determinate',value=100); self.refresh_buttons()
         if self.scanning_projects:
             # Matching needs complete project data: finish_project_scan will run the comparison.
             for x in self.installed: x.update(status='Awaiting project scan',matched='',match_type='')
-            self.populate_installed()
-            self.set_status('installed',f'Installed: {len(self.installed)} entries found · comparison runs when the project scan ends')
+            self.populate_inventory()
+            self.set_status('installed',f'Installed scan: {len(self.installed)} entries found · waiting for project scan')
             return
         compare_installed(self.installed,self.rows)
-        self.populate_installed()
-        self.populate_project_plugin_list()
-        self.set_status('installed',self.installed_summary())
-    def populate_installed(self):
-        self.inst_tree.delete(*self.inst_tree.get_children())
-        for i,item in enumerate(self.ordered_installed()):
-            iid=f'inst{i}'; item['_iid']=iid
-            if not self.plugin_matches(item['name']): continue
-            uses = self.installed_usage_count(item)
-            # Possible matches are deliberately not counted as zero: they need manual review.
-            if item['status'].startswith('Possible match'):
-                uses='?'
-            elif item['status'].startswith('Awaiting'):
-                uses='…'
-            self.inst_tree.insert('', 'end',iid=iid,text=item['name'],values=(uses,item['status'],item['format']))
-        self.update_installed_sort_headings()
+        self.populate_inventory()
+        self.set_status('installed',self.inventory_summary())
+    def build_inventory(self):
+        entries=[]
+        claimed=set()
+        for key,occurrences in self.plugin_map.items():
+            first=occurrences[0]
+            libraries={Path(r.get('library','')).name.casefold() for r in occurrences if r.get('library')}
+            ids={r.get('plugin_id','') for r in occurrences if r.get('identity_type')=='REAPER VST cache ID' and r.get('plugin_id')}
+            names={norm(r.get('plugin','')) for r in occurrences if norm(r.get('plugin',''))}
+            match=None
+            for item in self.installed:
+                path=item.get('path','')
+                if path.casefold() in claimed: continue
+                cache_id=item.get('cache_entry',{}).get('numeric_id','')
+                if (Path(path).name.casefold() in libraries or (cache_id and cache_id in ids) or
+                    (norm(item.get('name','')) in names)):
+                    match=item; claimed.add(path.casefold()); break
+            formats=sorted({r.get('format','') for r in occurrences if r.get('format')})
+            entries.append({'key':key,'name':first.get('plugin',key),'uses':len(occurrences),
+                'installed':bool(match),'format':match.get('format') if match else ', '.join(formats),
+                'path':match.get('path','') if match else '', 'occurrences':occurrences})
+        for n,item in enumerate(self.installed):
+            if item.get('path','').casefold() not in claimed:
+                entries.append({'key':'installed:'+str(n)+':'+item.get('path',''),
+                    'name':item.get('name','(unnamed plugin)'),'uses':0,'installed':True,
+                    'format':item.get('format',''),'path':item.get('path',''),'occurrences':[]})
+        return entries
 
-    def installed_usage_count(self,item):
-        if item.get('status','').startswith('Possible match'):
-            return '?'
-        if item.get('status','').startswith('No identity match'):
-            return 0
-        matched=item.get('matched','')
-        return sum(1 for row in self.rows if matched and (matched in (Path(row.get('library','')).name.lower(),row.get('plugin_id',''),row.get('plugin','')) or row.get('plugin_key')==matched))
+    def populate_inventory(self):
+        selected=self.plugins.selection()
+        selected_key=self.inventory_by_iid.get(selected[0],{}).get('key') if selected else None
+        self.inventory=self.build_inventory()
+        self.inventory_by_iid={}
+        self.plugins.delete(*self.plugins.get_children())
+        for n,item in enumerate(self.ordered_inventory()):
+            iid='plugin'+str(n); item['_iid']=iid; self.inventory_by_iid[iid]=item
+            self.plugins.insert('','end',iid=iid,text=item['name'],
+                values=(item['uses'],'Yes' if item['installed'] else 'No',item['format']))
+        self.apply_inventory_sort()
+        self.update_inventory_headings()
+        if selected_key:
+            for iid,item in self.inventory_by_iid.items():
+                if item.get('key')==selected_key:
+                    self.plugins.selection_set(iid); break
 
-    def populate_project_plugin_list(self):
-        # Keep project plugins grouped by stable identity keys, not display names.
-        for key, occurrences in self.plugin_map.items():
-            display=occurrences[0]['plugin']
-            if self.plugins.exists(key):
-                self.plugins.item(key,text=display,values=(len(occurrences),))
-            else:
-                self.plugins.insert('', 'end',iid=key,text=display,values=(len(occurrences),))
-        # Add confidently unmatched installed entries as zero-use candidates (and drop stale ones).
-        self.drop_zero_candidates(keep={f'zero::{x["path"]}' for x in self.installed if x.get('status')=='No identity match'})
-        for item in self.installed:
-            if item.get('status') == 'No identity match':
-                display_name=item['name']
-                iid=f'zero::{item["path"]}'
-                if not self.plugins.exists(iid):
-                    self.plugins.insert('', 'end',iid=iid,text=display_name,values=(0,))
-        self.apply_plugin_sort()
-        self.update_sort_headings()
-    def select_used_plugin(self,event=None):
+    def select_plugin(self,event=None):
         sel=self.plugins.selection()
         if not sel: return
-        iid=sel[0]; self.details.delete(*self.details.get_children()); self.details_paths.clear()
-        if iid.startswith('zero::'):
-            item=next((x for x in self.installed if f'zero::{x["path"]}'==iid),None)
-            if item:
-                rid=self.details.insert('', 'end',values=('No identity match found',item['path'],'Unused candidate',item['format']))
-                self.details_paths[rid]=item['path']
-            return
-        key=iid
-        for row in sorted(self.plugin_map.get(key,[]),key=lambda r:(r['project'].lower(),r['track'])):
-            rid=self.details.insert('', 'end',values=(Path(row['project']).name,row['track'],row['chain'],row['format']+' · '+row.get('identity_type','')+' '+row.get('plugin_id','')))
-            self.details_paths[rid]=row['project']
-    def select_installed_plugin(self,event=None):
-        sel=self.inst_tree.selection()
-        if not sel: return
-        iid=sel[0]; item=next((x for x in self.installed if x.get('_iid')==iid),None)
+        item=self.inventory_by_iid.get(sel[0])
         if not item: return
         self.details.delete(*self.details.get_children()); self.details_paths.clear()
-        uses=self.installed_usage_count(item)
-        if item['status'].startswith('Possible match'): uses='Needs review'
-        uses_text='Waiting for project scan' if item['status'].startswith('Awaiting') else f'{uses} use(s)'
-        rid=self.details.insert('', 'end',values=(item['path'],uses_text,item['status'],item['format']))
-        self.details_paths[rid]=item['path']
-    def path_for_installed_row(self,iid):
-        item=next((x for x in self.installed if x.get('_iid')==iid),None)
-        return item['path'] if item else ''
-    def path_for_used_row(self,iid):
-        if iid.startswith('zero::'): return iid[len('zero::'):]
-        # Resolve a project plugin to its installed file through the library filename.
-        libs={Path(r.get('library','')).name.lower() for r in self.plugin_map.get(iid,[]) if r.get('library')}
-        for item in self.installed:
-            if Path(item['path']).name.lower() in libs: return item['path']
-        return ''
+        for row in sorted(item.get('occurrences',[]),key=lambda r:(r['project'].casefold(),r['track'])):
+            rid=self.details.insert('','end',values=(Path(row['project']).name,row['track'],row['chain'],row['format']))
+            self.details_paths[rid]=row['project']
+        if item.get('path'):
+            label='Not used in scanned projects' if not item.get('occurrences') else 'Installed at'
+            rid=self.details.insert('','end',values=(label,item['path'],'Installed plugin',item.get('format','')))
+            self.details_paths[rid]=item['path']
+
+    def path_for_plugin_row(self,iid):
+        item=self.inventory_by_iid.get(iid)
+        return item.get('path','') if item else ''
+
     def popup_path_menu(self,event,tree,resolver):
         iid=tree.identify_row(event.y)
         if not iid: return
@@ -697,26 +610,26 @@ class App:
         with open(path,'w',newline='',encoding='utf-8-sig') as f:
             w=csv.DictWriter(f,fieldnames=['plugin','plugin_key','plugin_id','identity_type','library','class_uid','format','track','chain','project']); w.writeheader(); w.writerows(self.rows)
         messagebox.showinfo('Export complete',f'CSV saved to:\n{path}')
-    def export_installed_csv(self):
-        if not self.installed: messagebox.showinfo('Nothing to export','Scan installed plugins first.'); return
-        path=filedialog.asksaveasfilename(defaultextension='.csv',filetypes=[('CSV','*.csv')],title='Export installed inventory')
+    def export_inventory_csv(self):
+        if not self.inventory:
+            messagebox.showinfo('Nothing to export','Scan projects or installed plugins first.'); return
+        path=filedialog.asksaveasfilename(defaultextension='.csv',filetypes=[('CSV','*.csv')],title='Export plugin inventory')
         if not path: return
-        fields=['name','status','matched','match_type','format','path']
+        fields=['name','uses','installed','format','path']
         with open(path,'w',newline='',encoding='utf-8-sig') as f:
-            w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows({k:x.get(k,'') for k in fields} for x in self.installed)
+            w=csv.DictWriter(f,fieldnames=fields); w.writeheader()
+            w.writerows({'name':x['name'],'uses':x['uses'],'installed':'Yes' if x['installed'] else 'No','format':x['format'],'path':x['path']} for x in self.inventory)
         messagebox.showinfo('Export complete',f'CSV saved to:\n{path}')
+
     def export_txt(self):
-        if not self.plugin_map: messagebox.showinfo('Nothing to export','Scan projects first.'); return
+        if not self.inventory: messagebox.showinfo('Nothing to export','Scan projects or installed plugins first.'); return
         path=filedialog.asksaveasfilename(defaultextension='.txt',filetypes=[('Text','*.txt')],title='Export plugin list')
         if not path: return
         with open(path,'w',encoding='utf-8') as f:
             f.write('REAPER plugin usage summary\n')
             f.write(f'Projects scanned: {len(self.project_files)}\n\n')
-            for key,occ in sorted(self.plugin_map.items(),key=lambda x:(-len(x[1]),x[1][0]['plugin'].lower())):
-                name=occ[0]['plugin']; identity=occ[0].get('identity_type',''); plugin_id=occ[0].get('plugin_id',''); f.write(f"{name} — {len(occ)} instance(s) · {identity} {plugin_id}\n")
-                projects=sorted(set(Path(r['project']).name for r in occ))
-                for proj in projects: f.write(f'  • {proj}\n')
-                f.write('\n')
+            for item in sorted(self.inventory,key=lambda x:x['name'].casefold()):
+                f.write(f"{item['name']} — {item['uses']} use(s) · Installed: {'Yes' if item['installed'] else 'No'} · {item['format']}\n")
         messagebox.showinfo('Export complete',f'Text report saved to:\n{path}')
 
 if __name__=='__main__':
