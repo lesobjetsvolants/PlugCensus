@@ -262,6 +262,8 @@ class App:
         self.plugin_dirs=[d for d in saved_dirs if isinstance(d,str)] if isinstance(saved_dirs,list) else default_plugin_dirs()
         self.sort_column=self.settings.get('sort_column','count') if self.settings.get('sort_column') in ('count','name') else 'count'
         self.sort_reverse=bool(self.settings.get('sort_reverse',self.sort_column=='count'))
+        self.installed_sort_column=self.settings.get('installed_sort_column','name') if self.settings.get('installed_sort_column') in ('name','uses','status','format') else 'name'
+        self.installed_sort_reverse=bool(self.settings.get('installed_sort_reverse',False))
         self.search_var=tk.StringVar(); self._plugins_hidden=set(); self._filter_job=None
         top=ttk.Frame(root,padding=10); top.pack(fill='x')
         ttk.Label(top,text='Project folder:').pack(side='left')
@@ -295,7 +297,7 @@ class App:
         ttk.Button(dir_buttons,text='Remove selected',command=self.remove_plugin_dir).pack(side='left',padx=4)
         ttk.Label(installed_tab,text='Inventory (select for path details)').pack(anchor='w',pady=(6,0))
         self.inst_tree=ttk.Treeview(installed_tab,columns=('uses','status','format'),show='tree headings',selectmode='browse')
-        self.inst_tree.heading('#0',text='Plugin / file'); self.inst_tree.heading('uses',text='Uses'); self.inst_tree.heading('status',text='Status'); self.inst_tree.heading('format',text='Format')
+        self.inst_tree.heading('#0',text='Plugin / file',command=lambda:self.sort_installed('name')); self.inst_tree.heading('uses',text='Uses',command=lambda:self.sort_installed('uses')); self.inst_tree.heading('status',text='Status',command=lambda:self.sort_installed('status')); self.inst_tree.heading('format',text='Format',command=lambda:self.sort_installed('format'))
         self.inst_tree.column('#0',width=200); self.inst_tree.column('uses',width=55,anchor='center'); self.inst_tree.column('status',width=125); self.inst_tree.column('format',width=125)
         self.inst_tree.pack(fill='both',expand=True); self.inst_tree.bind('<<TreeviewSelect>>',self.select_installed_plugin)
         ttk.Label(right,text='Project occurrences / plugin details  (double-click or right-click a row: open location)').pack(anchor='w')
@@ -334,7 +336,57 @@ class App:
             'plugin_folders': list(self.plugin_dirs),
             'sort_column': self.sort_column,
             'sort_reverse': self.sort_reverse,
+            'installed_sort_column': self.installed_sort_column,
+            'installed_sort_reverse': self.installed_sort_reverse,
         })
+    def sort_installed(self, column):
+        # Clicking the active heading reverses its order; a new column starts ascending.
+        if self.installed_sort_column == column:
+            self.installed_sort_reverse = not self.installed_sort_reverse
+        else:
+            self.installed_sort_column = column
+            self.installed_sort_reverse = False
+        self.populate_installed()
+        self.update_installed_sort_headings()
+        self.save_settings()
+
+    def update_installed_sort_headings(self):
+        labels = {'name': 'Plugin / file', 'uses': 'Uses', 'status': 'Status', 'format': 'Format'}
+        for column, label in labels.items():
+            arrow = ''
+            if self.installed_sort_column == column:
+                arrow = ' ▼' if self.installed_sort_reverse else ' ▲'
+            tree_column = '#0' if column == 'name' else column
+            self.inst_tree.heading(tree_column, text=label + arrow,
+                                   command=lambda c=column: self.sort_installed(c))
+
+    def installed_sort_key(self, item, column):
+        if column == 'name':
+            return item.get('name', '').casefold()
+        if column == 'status':
+            return item.get('status', '').casefold()
+        if column == 'format':
+            return item.get('format', '').casefold()
+        uses = self.installed_usage_count(item)
+        # Keep unknown counts ('?' / '…') after numeric counts in either direction.
+        try:
+            return (0, int(uses))
+        except (ValueError, TypeError):
+            return (1, str(uses))
+
+    def ordered_installed(self):
+        column = self.installed_sort_column
+        items = list(self.installed)
+        if column == 'uses':
+            known = [x for x in items if isinstance(self.installed_sort_key(x, column)[1], int)]
+            unknown = [x for x in items if x not in known]
+            known.sort(key=lambda x: self.installed_sort_key(x, column)[1],
+                       reverse=self.installed_sort_reverse)
+            unknown.sort(key=lambda x: x.get('name', '').casefold())
+            return known + unknown
+        return sorted(items, key=lambda x: self.installed_sort_key(x, column),
+                      reverse=self.installed_sort_reverse)
+
     def on_close(self):
         self.save_settings()
         self.root.destroy()
@@ -545,7 +597,7 @@ class App:
         self.set_status('installed',self.installed_summary())
     def populate_installed(self):
         self.inst_tree.delete(*self.inst_tree.get_children())
-        for i,item in enumerate(sorted(self.installed,key=lambda x:(x['status'],x['name'].lower()))):
+        for i,item in enumerate(self.ordered_installed()):
             iid=f'inst{i}'; item['_iid']=iid
             if not self.plugin_matches(item['name']): continue
             uses = self.installed_usage_count(item)
@@ -555,6 +607,7 @@ class App:
             elif item['status'].startswith('Awaiting'):
                 uses='…'
             self.inst_tree.insert('', 'end',iid=iid,text=item['name'],values=(uses,item['status'],item['format']))
+        self.update_installed_sort_headings()
 
     def installed_usage_count(self,item):
         if item.get('status','').startswith('Possible match'):
