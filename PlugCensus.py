@@ -257,6 +257,8 @@ class App:
         self.root_dir=tk.StringVar(value=self.settings.get('project_folder',''))
         self.status=tk.StringVar(value='Choose a folder containing REAPER projects (.rpp).')
         self.rows=[]; self.project_files=[]; self.plugin_map={}; self.installed=[]; self.inventory=[]; self.inventory_by_iid={}; self.installed_scan_complete=False; self.scan_queue=queue.Queue(); self.scanning_projects=False; self.scanning_installed=False; self.status_parts={'projects':'','installed':''}; self.vst_cache=load_reaper_vst_cache()
+        saved_dirs=self.settings.get('plugin_folders')
+        self.plugin_dirs=[d for d in saved_dirs if isinstance(d,str)] if isinstance(saved_dirs,list) else default_plugin_dirs()
         self.inventory_sort_column=self.settings.get('inventory_sort_column','uses')
         if self.inventory_sort_column not in ('name','uses','installed','format'): self.inventory_sort_column='uses'
         self.inventory_sort_reverse=bool(self.settings.get('inventory_sort_reverse',True))
@@ -554,7 +556,6 @@ class App:
         selected=self.plugins.selection()
         selected_key=self.inventory_by_iid.get(selected[0],{}).get('key') if selected else None
         self.inventory=self.build_inventory()
-        self.inventory_by_iid={}
         old_iids=list(self.inventory_by_iid)
         if old_iids: self.plugins.delete(*old_iids)
         self.inventory_by_iid={}
