@@ -505,7 +505,7 @@ class App:
         self.set_status('projects',f'{total} projects scanned · {len(self.plugin_map)} plugin names · {len(self.rows)} instances'+(f' · {len(errors)} errors' if errors else ''))
         if not total: messagebox.showinfo('No projects','No .rpp projects found in that folder.')
         elif errors: messagebox.showwarning('Scan finished with errors','Some files could not be read:\n\n'+'\n'.join(errors[:8]))
-        if self.installed:
+        if self.installed_scan_complete:
             compare_installed(self.installed,self.rows)
             self.populate_inventory()
             self.set_status('installed',self.inventory_summary())
