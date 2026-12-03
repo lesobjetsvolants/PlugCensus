@@ -197,8 +197,84 @@ def default_plugin_dirs():
     return [str(p) for p in candidates if p.exists()]
 
 
+def is_vst2_dll(path):
+    """Check a Windows PE DLL for the characteristic VST2 VSTPluginMain export.
+
+    The file is parsed without loading or executing it. If the PE structure is
+    missing, malformed, or does not export VSTPluginMain, return False.
+    """
+    try:
+        data=Path(path).read_bytes()
+        if len(data)<64 or data[:2]!=b'MZ':
+            return False
+        pe_offset=int.from_bytes(data[0x3C:0x40],'little')
+        if pe_offset<64 or pe_offset+24>len(data) or data[pe_offset:pe_offset+4]!=b'PE\\0\\0':
+            return False
+
+        coff=pe_offset+4
+        section_count=int.from_bytes(data[coff+2:coff+4],'little')
+        optional_size=int.from_bytes(data[coff+16:coff+18],'little')
+        optional=coff+20
+        if optional+optional_size>len(data) or optional_size<2:
+            return False
+        magic=int.from_bytes(data[optional:optional+2],'little')
+        if magic==0x10B:       # PE32
+            directory_offset=optional+96
+        elif magic==0x20B:     # PE32+
+            directory_offset=optional+112
+        else:
+            return False
+        if directory_offset+8>optional+optional_size:
+            return False
+        export_rva=int.from_bytes(data[directory_offset:directory_offset+4],'little')
+        if not export_rva:
+            return False
+
+        section_table=optional+optional_size
+        sections=[]
+        for i in range(section_count):
+            off=section_table+i*40
+            if off+40>len(data):
+                return False
+            virtual_size=int.from_bytes(data[off+8:off+12],'little')
+            virtual_address=int.from_bytes(data[off+12:off+16],'little')
+            raw_size=int.from_bytes(data[off+16:off+20],'little')
+            raw_pointer=int.from_bytes(data[off+20:off+24],'little')
+            sections.append((virtual_address,max(virtual_size,raw_size),raw_pointer,raw_size))
+
+        def rva_to_offset(rva,size=1):
+            for va,span,raw,raw_size in sections:
+                if va<=rva and rva+size<=va+span:
+                    offset=raw+(rva-va)
+                    if offset+size<=len(data) and rva-va+size<=raw_size:
+                        return offset
+            return None
+
+        export_offset=rva_to_offset(export_rva,40)
+        if export_offset is None:
+            return False
+        number_of_names=int.from_bytes(data[export_offset+24:export_offset+28],'little')
+        names_rva=int.from_bytes(data[export_offset+32:export_offset+36],'little')
+        if not number_of_names or number_of_names>100000 or not names_rva:
+            return False
+        names_offset=rva_to_offset(names_rva,number_of_names*4)
+        if names_offset is None:
+            return False
+        for i in range(number_of_names):
+            name_rva=int.from_bytes(data[names_offset+i*4:names_offset+i*4+4],'little')
+            name_offset=rva_to_offset(name_rva)
+            if name_offset is None:
+                continue
+            end=data.find(b'\\0',name_offset,min(len(data),name_offset+256))
+            if end!=-1 and data[name_offset:end]==b'VSTPluginMain':
+                return True
+    except (OSError,ValueError,OverflowError):
+        return False
+    return False
+
+
 def discover_plugins(folder):
-    """Returns a deduplicated inventory. DLLs are heuristically treated as VST2 files."""
+    """Return discovered plugins; classify DLLs as VST2 only when their PE exports confirm it."""
     found=[]
     try:
         for p in Path(folder).rglob('*'):
@@ -206,7 +282,7 @@ def discover_plugins(folder):
                 found.append({'name':p.stem,'format':'VST3','path':str(p)}); continue
             if p.is_file() and p.suffix.lower() in PLUGIN_EXTS:
                 ext=p.suffix.lower()
-                fmt='CLAP' if ext=='.clap' else 'VST2 (DLL; may include non-plugin DLLs)'
+                fmt='CLAP' if ext=='.clap' else ('VST2' if is_vst2_dll(p) else 'Unknown DLL')
                 found.append({'name':p.stem,'format':fmt,'path':str(p)})
     except Exception:
         pass
@@ -536,6 +612,8 @@ class App:
             match=None
             for item in self.installed:
                 path=item.get('path','')
+                # Unknown DLLs are inventoried separately, never matched to a project plugin.
+                if item.get('format') not in ('VST2','VST3','CLAP'): continue
                 if path.casefold() in claimed: continue
                 cache_id=item.get('cache_entry',{}).get('numeric_id','')
                 if (Path(path).name.casefold() in libraries or (cache_id and cache_id in ids) or
