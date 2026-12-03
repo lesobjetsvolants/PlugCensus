@@ -7,7 +7,7 @@ from tkinter import ttk, filedialog, messagebox
 PLUGIN_TAGS = {'VST','VST3','CLAP','JS','AU','DX','LV2','ARA','VIDEO_EFFECT'}
 PLUGIN_RE = re.compile(r'^\s*<(' + '|'.join(sorted(PLUGIN_TAGS)) + r')\s+(?:"([^"]+)"|([^\s>]+))', re.I)
 NAME_RE = re.compile(r'^\s*NAME\s+(?:"([^"]+)"|(.+?))\s*$', re.I)
-PLUGIN_EXTS = {'.dll', '.clap'}
+PLUGIN_EXTS = {'.dll', '.clap', '.vst3'}
 
 # Persist scan folders and UI preferences locally in the user's profile.
 def settings_file():
@@ -274,17 +274,40 @@ def is_vst2_dll(path):
 
 
 def discover_plugins(folder):
-    """Return discovered plugins; classify DLLs as VST2 only when their PE exports confirm it."""
+    """Discover VST3 bundles/files, CLAP files and confirmed VST2 DLLs."""
     found=[]
+    root=Path(folder)
+
+    # A user may select the VST3 bundle itself as the scan folder.
+    if root.is_dir() and root.suffix.lower()=='.vst3':
+        return [{'name':root.stem,'format':'VST3','path':str(root)}]
+
     try:
-        for p in Path(folder).rglob('*'):
-            if p.is_dir() and p.suffix.lower()=='.vst3':
-                found.append({'name':p.stem,'format':'VST3','path':str(p)}); continue
-            if p.is_file() and p.suffix.lower() in PLUGIN_EXTS:
+        for p in root.rglob('*'):
+            try:
+                if p.is_dir() and p.suffix.lower()=='.vst3':
+                    found.append({'name':p.stem,'format':'VST3','path':str(p)})
+                    continue
+
+                if not p.is_file() or p.suffix.lower() not in PLUGIN_EXTS:
+                    continue
+
                 ext=p.suffix.lower()
-                fmt='CLAP' if ext=='.clap' else ('VST2' if is_vst2_dll(p) else 'Unknown DLL')
+                if ext=='.vst3':
+                    # A binary inside a .vst3 bundle is part of that bundle,
+                    # not a second independently installed plugin.
+                    if any(parent.suffix.lower()=='.vst3' for parent in p.parents):
+                        continue
+                    fmt='VST3'
+                elif ext=='.clap':
+                    fmt='CLAP'
+                else:
+                    fmt='VST2' if is_vst2_dll(p) else 'Unknown DLL'
                 found.append({'name':p.stem,'format':fmt,'path':str(p)})
-    except Exception:
+            except (OSError,PermissionError):
+                # One inaccessible entry should not abort discovery of the folder.
+                continue
+    except (OSError,PermissionError):
         pass
     return found
 
