@@ -541,15 +541,22 @@ class App:
                 if (Path(path).name.casefold() in libraries or (cache_id and cache_id in ids) or
                     (norm(item.get('name','')) in names)):
                     match=item; claimed.add(path.casefold()); break
-            formats=sorted({r.get('format','') for r in occurrences if r.get('format')})
+            formats=sorted({'VST2' if r.get('format')=='VST' else r.get('format','')
+                             for r in occurrences if r.get('format')})
+            display_format=match.get('format') if match else ', '.join(formats)
+            if display_format.startswith('VST2 ('):
+                display_format='VST2'
             entries.append({'key':key,'name':first.get('plugin',key),'uses':len(occurrences),
-                'installed':(bool(match) if self.installed_scan_complete else None),'format':match.get('format') if match else ', '.join(formats),
+                'installed':(bool(match) if self.installed_scan_complete else None),'format':display_format,
                 'path':match.get('path','') if match else '', 'occurrences':occurrences})
         for n,item in enumerate(self.installed):
             if item.get('path','').casefold() not in claimed:
+                display_format=item.get('format','')
+                if display_format.startswith('VST2 ('):
+                    display_format='VST2'
                 entries.append({'key':'installed:'+str(n)+':'+item.get('path',''),
                     'name':item.get('name','(unnamed plugin)'),'uses':0,'installed':True,
-                    'format':item.get('format',''),'path':item.get('path',''),'occurrences':[]})
+                    'format':display_format,'path':item.get('path',''),'occurrences':[]})
         return entries
 
     def populate_inventory(self):
