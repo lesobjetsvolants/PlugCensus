@@ -405,7 +405,9 @@ class App:
         if not d.is_dir(): messagebox.showerror('Folder required','Choose a valid project folder first.'); return
         self.save_settings()  # Remember this folder as soon as the user starts a scan.
         self.rows=[]; self.project_files=[]; self.plugin_map={}
-        self.plugins.delete(*self.plugins.get_children()); self.inventory=[]; self.inventory_by_iid.clear()
+        old_iids=list(self.inventory_by_iid)
+        if old_iids: self.plugins.delete(*old_iids)
+        self.inventory=[]; self.inventory_by_iid.clear()
         self.populate_inventory(); self.details.delete(*self.details.get_children())
         self.scan_errors=[]; self.scanning_projects=True; self.refresh_buttons()
         self.progress.config(mode='indeterminate',maximum=100,value=0); self.progress.start(10)
