@@ -256,11 +256,10 @@ class App:
         self.settings=load_settings()
         self.root_dir=tk.StringVar(value=self.settings.get('project_folder',''))
         self.status=tk.StringVar(value='Choose a folder containing REAPER projects (.rpp).')
-        self.rows=[]; self.project_files=[]; self.plugin_map={}; self.installed=[]; self.inventory=[]; self.inventory_by_iid={}; self.scan_queue=queue.Queue(); self.scanning_projects=False; self.scanning_installed=False; self.status_parts={'projects':'','installed':''}; self.vst_cache=load_reaper_vst_cache()
+        self.rows=[]; self.project_files=[]; self.plugin_map={}; self.installed=[]; self.inventory=[]; self.inventory_by_iid={}; self.installed_scan_complete=False; self.scan_queue=queue.Queue(); self.scanning_projects=False; self.scanning_installed=False; self.status_parts={'projects':'','installed':''}; self.vst_cache=load_reaper_vst_cache()
         self.inventory_sort_column=self.settings.get('inventory_sort_column','uses')
         if self.inventory_sort_column not in ('name','uses','installed','format'): self.inventory_sort_column='uses'
         self.inventory_sort_reverse=bool(self.settings.get('inventory_sort_reverse',True))
-        self.search_var=tk.StringVar(); self._filter_job=None
         self.search_var=tk.StringVar(); self._filter_job=None
         top=ttk.Frame(root,padding=10); top.pack(fill='x')
         ttk.Label(top,text='Project folder:').pack(side='left')
@@ -349,7 +348,7 @@ class App:
         def key(x):
             if col=='name': return x.get('name','').casefold()
             if col=='uses': return x.get('uses',0)
-            if col=='installed': return x.get('installed',False)
+            if col=='installed': return -1 if x.get('installed') is None else int(x.get('installed'))
             return x.get('format','').casefold()
         return sorted(self.inventory,key=key,reverse=self.inventory_sort_reverse)
 
@@ -428,7 +427,7 @@ class App:
         dirs=list(self.plugin_dirs)
         if not dirs: messagebox.showinfo('Folders required','Add at least one plugin folder.'); return
         self.scanning_installed=True; self.refresh_buttons()
-        self.installed=[]; self.details.delete(*self.details.get_children()); self.populate_inventory()
+        self.installed=[]; self.installed_scan_complete=False; self.details.delete(*self.details.get_children()); self.populate_inventory()
         self.inst_progress.config(mode='indeterminate',maximum=100,value=0); self.inst_progress.start(10)
         self.set_status('installed','Scanning plugin folders…')
         threading.Thread(target=self.scan_installed_worker,args=(dirs,),daemon=True).start()
@@ -511,6 +510,7 @@ class App:
             self.populate_inventory()
             self.set_status('installed',self.inventory_summary())
     def finish_installed_scan(self):
+        self.installed_scan_complete=True
         self.scanning_installed=False; self.inst_progress.stop(); self.inst_progress.config(mode='determinate',value=100); self.refresh_buttons()
         if self.scanning_projects:
             # Matching needs complete project data: finish_project_scan will run the comparison.
@@ -539,7 +539,7 @@ class App:
                     match=item; claimed.add(path.casefold()); break
             formats=sorted({r.get('format','') for r in occurrences if r.get('format')})
             entries.append({'key':key,'name':first.get('plugin',key),'uses':len(occurrences),
-                'installed':bool(match),'format':match.get('format') if match else ', '.join(formats),
+                'installed':(bool(match) if self.installed_scan_complete else None),'format':match.get('format') if match else ', '.join(formats),
                 'path':match.get('path','') if match else '', 'occurrences':occurrences})
         for n,item in enumerate(self.installed):
             if item.get('path','').casefold() not in claimed:
@@ -553,11 +553,14 @@ class App:
         selected_key=self.inventory_by_iid.get(selected[0],{}).get('key') if selected else None
         self.inventory=self.build_inventory()
         self.inventory_by_iid={}
-        self.plugins.delete(*self.plugins.get_children())
+        old_iids=list(self.inventory_by_iid)
+        if old_iids: self.plugins.delete(*old_iids)
+        self.inventory_by_iid={}
         for n,item in enumerate(self.ordered_inventory()):
             iid='plugin'+str(n); item['_iid']=iid; self.inventory_by_iid[iid]=item
+            installed_label='—' if item['installed'] is None else ('Yes' if item['installed'] else 'No')
             self.plugins.insert('','end',iid=iid,text=item['name'],
-                values=(item['uses'],'Yes' if item['installed'] else 'No',item['format']))
+                values=(item['uses'],installed_label,item['format']))
         self.apply_inventory_sort()
         self.update_inventory_headings()
         if selected_key:
@@ -618,7 +621,7 @@ class App:
         fields=['name','uses','installed','format','path']
         with open(path,'w',newline='',encoding='utf-8-sig') as f:
             w=csv.DictWriter(f,fieldnames=fields); w.writeheader()
-            w.writerows({'name':x['name'],'uses':x['uses'],'installed':'Yes' if x['installed'] else 'No','format':x['format'],'path':x['path']} for x in self.inventory)
+            w.writerows({'name':x['name'],'uses':x['uses'],'installed':('' if x['installed'] is None else ('Yes' if x['installed'] else 'No')),'format':x['format'],'path':x['path']} for x in self.inventory)
         messagebox.showinfo('Export complete',f'CSV saved to:\n{path}')
 
     def export_txt(self):
@@ -629,7 +632,7 @@ class App:
             f.write('REAPER plugin usage summary\n')
             f.write(f'Projects scanned: {len(self.project_files)}\n\n')
             for item in sorted(self.inventory,key=lambda x:x['name'].casefold()):
-                f.write(f"{item['name']} — {item['uses']} use(s) · Installed: {'Yes' if item['installed'] else 'No'} · {item['format']}\n")
+                f.write(f"{item['name']} — {item['uses']} use(s) · Installed: {'Unknown' if item['installed'] is None else ('Yes' if item['installed'] else 'No')} · {item['format']}\n")
         messagebox.showinfo('Export complete',f'Text report saved to:\n{path}')
 
 if __name__=='__main__':
