@@ -8,6 +8,7 @@ PLUGIN_TAGS = {'VST','VST3','CLAP','JS','AU','DX','LV2','ARA','VIDEO_EFFECT'}
 PLUGIN_RE = re.compile(r'^\s*<(' + '|'.join(sorted(PLUGIN_TAGS)) + r')\s+(?:"([^"]+)"|([^\s>]+))', re.I)
 NAME_RE = re.compile(r'^\s*NAME\s+(?:"([^"]+)"|(.+?))\s*$', re.I)
 PLUGIN_EXTS = {'.dll', '.clap', '.vst3'}
+APP_VERSION = "1.1.1"
 
 # Persist scan folders and UI preferences locally in the user's profile.
 def settings_file():
@@ -351,9 +352,14 @@ def compare_installed(installed, project_rows):
 
 class App:
     def __init__(self, root):
-        self.root=root; root.title('PlugCensus — REAPER plugin usage & inventory'); set_window_icon(root); root.geometry('1200x760')
+        self.root=root; root.title(f'PlugCensus {APP_VERSION} — REAPER plugin usage & inventory'); set_window_icon(root); root.geometry('1200x760')
         self.settings=load_settings()
-        self.root_dir=tk.StringVar(value=self.settings.get('project_folder',''))
+        saved_projects=self.settings.get('project_folders')
+        if isinstance(saved_projects,list):
+            self.project_dirs=[d for d in saved_projects if isinstance(d,str) and d.strip()]
+        else:
+            legacy=self.settings.get('project_folder','')
+            self.project_dirs=[legacy] if isinstance(legacy,str) and legacy.strip() else []
         self.status=tk.StringVar(value='Choose a folder containing REAPER projects (.rpp).')
         self.rows=[]; self.project_files=[]; self.plugin_map={}; self.installed=[]; self.inventory=[]; self.inventory_by_iid={}; self.installed_scan_complete=False; self.scan_queue=queue.Queue(); self.scanning_projects=False; self.scanning_installed=False; self.status_parts={'projects':'','installed':''}; self.vst_cache=load_reaper_vst_cache()
         saved_dirs=self.settings.get('plugin_folders')
@@ -363,11 +369,17 @@ class App:
         self.inventory_sort_reverse=bool(self.settings.get('inventory_sort_reverse',True))
         self.search_var=tk.StringVar(); self._filter_job=None
         top=ttk.Frame(root,padding=10); top.pack(fill='x')
-        ttk.Label(top,text='Project folder:').pack(side='left')
-        ttk.Entry(top,textvariable=self.root_dir).pack(side='left',fill='x',expand=True,padx=6)
-        self.browse_btn=ttk.Button(top,text='Browse…',command=self.browse); self.browse_btn.pack(side='left')
-        self.scan_btn=ttk.Button(top,text='Scan projects',command=self.scan_projects); self.scan_btn.pack(side='left',padx=(6,0))
-        self.scan_inst_btn=ttk.Button(top,text='Scan installed plugins',command=self.scan_installed); self.scan_inst_btn.pack(side='left',padx=(6,0))
+        ttk.Label(top,text='Project folders:').pack(side='left',anchor='n')
+        self.project_list=tk.Listbox(top,height=2,width=48,exportselection=False)
+        self.project_list.pack(side='left',fill='x',expand=True,padx=6)
+        for folder in self.project_dirs: self.project_list.insert('end',folder)
+        project_buttons=ttk.Frame(top); project_buttons.pack(side='left',anchor='n')
+        self.browse_btn=ttk.Button(project_buttons,text='Add…',command=self.add_project_dir); self.browse_btn.pack(fill='x')
+        self.remove_project_btn=ttk.Button(project_buttons,text='Remove',command=self.remove_project_dir); self.remove_project_btn.pack(fill='x',pady=(3,0))
+        actions=ttk.Frame(top); actions.pack(side='left',anchor='n',padx=(6,0))
+        self.scan_btn=ttk.Button(actions,text='Scan projects',command=self.scan_projects); self.scan_btn.pack(fill='x')
+        self.scan_inst_btn=ttk.Button(actions,text='Scan installed plugins',command=self.scan_installed); self.scan_inst_btn.pack(fill='x',pady=(3,0))
+ 
         mid=ttk.Panedwindow(root,orient='horizontal'); mid.pack(fill='both',expand=True,padx=10,pady=4)
         left=ttk.Frame(mid); right=ttk.Frame(mid); mid.add(left,weight=2); mid.add(right,weight=3)
         folders=ttk.LabelFrame(left,text='Installed plugin folders',padding=6); folders.pack(fill='x',pady=(0,6))
@@ -423,7 +435,8 @@ class App:
         self.root.after(100,self.poll_queue)
     def save_settings(self):
         save_settings({
-            'project_folder': self.root_dir.get().strip(),
+            'project_folders': list(self.project_dirs),
+            'project_folder': self.project_dirs[0] if self.project_dirs else '',
             'plugin_folders': list(self.plugin_dirs),
             'inventory_sort_column': self.inventory_sort_column,
             'inventory_sort_reverse': self.inventory_sort_reverse,
@@ -482,12 +495,23 @@ class App:
         self.search_var.set(''); self.search_entry.focus_set()
     def focus_search(self,event=None):
         self.search_entry.focus_set(); self.search_entry.select_range(0,'end'); return 'break'
-    def browse(self):
+    def add_project_dir(self):
         if self.scanning_projects: return
-        initial=self.root_dir.get().strip() or str(Path.home())
-        d=filedialog.askdirectory(title='Choose REAPER project folder',initialdir=initial)
+        initial=self.project_dirs[-1] if self.project_dirs else str(Path.home())
+        d=filedialog.askdirectory(title='Add REAPER project folder',initialdir=initial)
         if d:
-            self.root_dir.set(d)
+            normalized=os.path.normcase(os.path.abspath(d))
+            if not any(os.path.normcase(os.path.abspath(existing))==normalized for existing in self.project_dirs):
+                self.project_dirs.append(d)
+                self.project_list.insert('end',d)
+                self.save_settings()
+    def remove_project_dir(self):
+        if self.scanning_projects: return
+        selection=self.project_list.curselection()
+        if selection:
+            index=selection[0]
+            self.project_dirs.pop(index)
+            self.project_list.delete(index)
             self.save_settings()
     def add_plugin_dir(self):
         initial=self.plugin_dirs[-1] if self.plugin_dirs else str(Path.home())
@@ -502,9 +526,11 @@ class App:
             self.save_settings()
     def scan_projects(self):
         if self.scanning_projects: return
-        d=Path(self.root_dir.get().strip())
-        if not d.is_dir(): messagebox.showerror('Folder required','Choose a valid project folder first.'); return
-        self.save_settings()  # Remember this folder as soon as the user starts a scan.
+        folders=[Path(folder) for folder in self.project_dirs if Path(folder).is_dir()]
+        if not folders:
+            messagebox.showerror('Folders required','Add at least one valid project folder first.')
+            return
+        self.save_settings()  # Remember all configured project folders before scanning.
         self.rows=[]; self.project_files=[]; self.plugin_map={}
         old_iids=list(self.inventory_by_iid)
         if old_iids: self.plugins.delete(*old_iids)
@@ -513,10 +539,18 @@ class App:
         self.scan_errors=[]; self.scanning_projects=True; self.refresh_buttons()
         self.progress.config(mode='indeterminate',maximum=100,value=0); self.progress.start(10)
         self.set_status('projects','Searching for .rpp projects…')
-        threading.Thread(target=self.scan_project_worker,args=(d,),daemon=True).start()
-    def scan_project_worker(self,folder):
+        threading.Thread(target=self.scan_project_worker,args=(folders,),daemon=True).start()
+    def scan_project_worker(self,folders):
         try:
-            files=sorted(p for p in folder.rglob('*') if p.is_file() and p.suffix.lower()=='.rpp')
+            discovered={}
+            for folder in folders:
+                try:
+                    for path in folder.rglob('*'):
+                        if path.is_file() and path.suffix.lower()=='.rpp':
+                            discovered.setdefault(os.path.normcase(os.path.abspath(path)),path)
+                except OSError:
+                    continue
+            files=sorted(discovered.values(),key=lambda path:str(path).casefold())
             self.scan_queue.put(('project_start',len(files)))
             errors=[]
             for i,p in enumerate(files,1):
