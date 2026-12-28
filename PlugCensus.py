@@ -369,7 +369,7 @@ class App:
         self.scan_btn=ttk.Button(top,text='Scan projects',command=self.scan_projects); self.scan_btn.pack(side='left',padx=(6,0))
         self.scan_inst_btn=ttk.Button(top,text='Scan installed plugins',command=self.scan_installed); self.scan_inst_btn.pack(side='left',padx=(6,0))
         mid=ttk.Panedwindow(root,orient='horizontal'); mid.pack(fill='both',expand=True,padx=10,pady=4)
-        left=ttk.Frame(mid); right=ttk.Frame(mid); mid.add(left,weight=1); mid.add(right,weight=3)
+        left=ttk.Frame(mid); right=ttk.Frame(mid); mid.add(left,weight=2); mid.add(right,weight=3)
         folders=ttk.LabelFrame(left,text='Installed plugin folders',padding=6); folders.pack(fill='x',pady=(0,6))
         self.dir_list=tk.Listbox(folders,height=3,exportselection=False); self.dir_list.pack(fill='x')
         for folder in self.plugin_dirs: self.dir_list.insert('end',folder)
