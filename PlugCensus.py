@@ -368,26 +368,24 @@ class App:
         if self.inventory_sort_column not in ('name','uses','installed','format'): self.inventory_sort_column='uses'
         self.inventory_sort_reverse=bool(self.settings.get('inventory_sort_reverse',True))
         self.search_var=tk.StringVar(); self._filter_job=None
-        top=ttk.Frame(root,padding=10); top.pack(fill='x')
-        ttk.Label(top,text='Project folders:').pack(side='left',anchor='n')
-        self.project_list=tk.Listbox(top,height=2,width=48,exportselection=False)
-        self.project_list.pack(side='left',fill='x',expand=True,padx=6)
-        for folder in self.project_dirs: self.project_list.insert('end',folder)
-        project_buttons=ttk.Frame(top); project_buttons.pack(side='left',anchor='n')
-        self.browse_btn=ttk.Button(project_buttons,text='Add…',command=self.add_project_dir); self.browse_btn.pack(fill='x')
-        self.remove_project_btn=ttk.Button(project_buttons,text='Remove',command=self.remove_project_dir); self.remove_project_btn.pack(fill='x',pady=(3,0))
-        actions=ttk.Frame(top); actions.pack(side='left',anchor='n',padx=(6,0))
-        self.scan_btn=ttk.Button(actions,text='Scan projects',command=self.scan_projects); self.scan_btn.pack(fill='x')
-        self.scan_inst_btn=ttk.Button(actions,text='Scan installed plugins',command=self.scan_installed); self.scan_inst_btn.pack(fill='x',pady=(3,0))
- 
-        mid=ttk.Panedwindow(root,orient='horizontal'); mid.pack(fill='both',expand=True,padx=10,pady=4)
+        mid=ttk.Panedwindow(root,orient='horizontal'); mid.pack(fill='both',expand=True,padx=10,pady=10)
         left=ttk.Frame(mid); right=ttk.Frame(mid); mid.add(left,weight=2); mid.add(right,weight=3)
-        folders=ttk.LabelFrame(left,text='Installed plugin folders',padding=6); folders.pack(fill='x',pady=(0,6))
-        self.dir_list=tk.Listbox(folders,height=3,exportselection=False); self.dir_list.pack(fill='x')
+
+        project_folders=ttk.LabelFrame(left,text='Project folders',padding=6); project_folders.pack(fill='x',pady=(0,6))
+        self.project_list=tk.Listbox(project_folders,height=3,exportselection=False); self.project_list.pack(fill='x')
+        for folder in self.project_dirs: self.project_list.insert('end',folder)
+        project_buttons=ttk.Frame(project_folders); project_buttons.pack(fill='x',pady=(4,0))
+        self.add_project_btn=ttk.Button(project_buttons,text='Add folder…',command=self.add_project_dir); self.add_project_btn.pack(side='left')
+        self.remove_project_btn=ttk.Button(project_buttons,text='Remove selected',command=self.remove_project_dir); self.remove_project_btn.pack(side='left',padx=4)
+        self.scan_btn=ttk.Button(project_buttons,text='Scan',command=self.scan_projects); self.scan_btn.pack(side='left')
+
+        plugin_folders=ttk.LabelFrame(left,text='Installed plugin folders',padding=6); plugin_folders.pack(fill='x',pady=(0,6))
+        self.dir_list=tk.Listbox(plugin_folders,height=3,exportselection=False); self.dir_list.pack(fill='x')
         for folder in self.plugin_dirs: self.dir_list.insert('end',folder)
-        dir_buttons=ttk.Frame(folders); dir_buttons.pack(fill='x',pady=(4,0))
-        ttk.Button(dir_buttons,text='Add folder…',command=self.add_plugin_dir).pack(side='left')
-        ttk.Button(dir_buttons,text='Remove selected',command=self.remove_plugin_dir).pack(side='left',padx=4)
+        dir_buttons=ttk.Frame(plugin_folders); dir_buttons.pack(fill='x',pady=(4,0))
+        self.add_plugin_btn=ttk.Button(dir_buttons,text='Add folder…',command=self.add_plugin_dir); self.add_plugin_btn.pack(side='left')
+        self.remove_plugin_btn=ttk.Button(dir_buttons,text='Remove selected',command=self.remove_plugin_dir); self.remove_plugin_btn.pack(side='left',padx=4)
+        self.scan_inst_btn=ttk.Button(dir_buttons,text='Scan',command=self.scan_installed); self.scan_inst_btn.pack(side='left')
         search=ttk.Frame(left); search.pack(fill='x',pady=(0,4))
         ttk.Label(search,text='Search:').pack(side='left')
         self.search_entry=ttk.Entry(search,textvariable=self.search_var); self.search_entry.pack(side='left',fill='x',expand=True,padx=4)
@@ -590,8 +588,8 @@ class App:
     def refresh_buttons(self):
         # Each scan only locks the controls that depend on it, so the other one stays usable.
         off=lambda busy:'disabled' if busy else 'normal'
-        for b in (self.scan_btn,self.browse_btn,self.csv_btn,self.txt_btn): b.config(state=off(self.scanning_projects))
-        for b in (self.scan_inst_btn,self.inventory_csv_btn): b.config(state=off(self.scanning_installed))
+        for b in (self.scan_btn,self.add_project_btn,self.remove_project_btn,self.csv_btn,self.txt_btn): b.config(state=off(self.scanning_projects))
+        for b in (self.scan_inst_btn,self.add_plugin_btn,self.remove_plugin_btn,self.inventory_csv_btn): b.config(state=off(self.scanning_installed))
     def set_status(self,part,text):
         # One status line shared by the two scans: "<projects> | <installed>".
         self.status_parts[part]=text
