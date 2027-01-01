@@ -32,7 +32,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           $version = $env:RELEASE_TAG -replace '^v', ''
-          if ($version -notmatch '^\\d+\\.\\d+\\.\\d+$') {
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
             throw "Invalid release version: $version (expected vMAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH)"
           }
 
@@ -40,7 +40,7 @@ jobs:
           $content = Get-Content -Path $path -Raw
           $updated = [regex]::Replace(
             $content,
-            '(?m)^APP_VERSION\\s*=\\s*"[^"]+"\\s*$',
+            '(?m)^APP_VERSION\s*=\s*"[^"]+"\s*$',
             "APP_VERSION = `"$version`"",
             1
           )
