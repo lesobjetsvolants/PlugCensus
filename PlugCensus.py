@@ -320,14 +320,23 @@ def norm(s):
     return re.sub(r'[^a-z0-9]+','',s)
 
 def norm_base_name(s):
-    """Normalize a plugin name after removing trailing parenthetical metadata.
-
-    Used only for strict Unknown-DLL-to-VST2 reconciliation; never for VST3/CLAP
-    or fuzzy matching, to avoid merging unrelated plugins.
-    """
+    """Normalize a plugin name by removing trailing parenthetical metadata."""
     base=str(s or '').strip()
-    while True:
-        cleaned=re.sub(r'\s*\([^()]*\)\s*
+    while base.endswith(')'):
+        depth=0
+        opening=None
+        for i in range(len(base)-1,-1,-1):
+            if base[i]==')':
+                depth+=1
+            elif base[i]=='(':
+                depth-=1
+                if depth==0:
+                    opening=i
+                    break
+        if opening is None:
+            break
+        base=base[:opening].rstrip()
+    return norm(base)
 def project_plugin_format(tag, label='', library=''):
     """Infer the actual plugin format from REAPER's tag and VST header metadata."""
     tag=(tag or '').upper()
