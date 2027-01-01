@@ -211,7 +211,7 @@ def is_vst2_dll(path):
         if len(data)<64 or data[:2]!=b'MZ':
             return False
         pe_offset=int.from_bytes(data[0x3C:0x40],'little')
-        if pe_offset<64 or pe_offset+24>len(data) or data[pe_offset:pe_offset+4]!=b'PE\\0\\0':
+        if pe_offset<64 or pe_offset+24>len(data) or data[pe_offset:pe_offset+4]!=b'PE\0\0':
             return False
 
         coff=pe_offset+4
@@ -268,7 +268,7 @@ def is_vst2_dll(path):
             name_offset=rva_to_offset(name_rva)
             if name_offset is None:
                 continue
-            end=data.find(b'\\0',name_offset,min(len(data),name_offset+256))
+            end=data.find(b'\0',name_offset,min(len(data),name_offset+256))
             if end!=-1 and data[name_offset:end]==b'VSTPluginMain':
                 return True
     except (OSError,ValueError,OverflowError):
