@@ -142,6 +142,7 @@ def parse_project(path, vst_cache=None):
             tag=plugin_match.group(1).upper(); raw=plugin_match.group(2) or plugin_match.group(3) or ''
             plugin=clean_name(tag,raw)
             label,library,class_uid=parse_plugin_header(line,tag)
+            project_format=project_plugin_format(tag,label,library)
             lib_key=Path(library).name.lower() if library else ''
             cache_entry=vst_cache.get(lib_key,{})
             # Stable keys prefer VST3 class IDs, then REAPER's VST2 numeric IDs
@@ -150,18 +151,17 @@ def parse_project(path, vst_cache=None):
                 plugin_key=f'VST3_UID:{class_uid}'
                 identity_type='VST3 class UID'
                 identity_value=class_uid
-            elif tag == 'VST' and cache_entry.get('numeric_id'):
+            elif project_format == 'VST2' and cache_entry.get('numeric_id'):
                 # REAPER's numeric VST cache IDs identify VST2 plugins only.
-                # Never apply them to VST3 entries, even if a filename happens to overlap.
                 plugin_key=f'VST_CACHE_ID:{cache_entry["numeric_id"]}:{lib_key}'
                 identity_type='REAPER VST cache ID'
                 identity_value=cache_entry['numeric_id']
             elif library:
-                plugin_key=f'{tag}_LIB:{lib_key}'
+                plugin_key=f'{project_format}_LIB:{lib_key}'
                 identity_type='Library filename'
                 identity_value=library
             else:
-                plugin_key=f'{tag}_NAME:{norm(plugin)}'
+                plugin_key=f'{project_format}_NAME:{norm(plugin)}'
                 identity_type='Name fallback'
                 identity_value=plugin
             if current_track:
@@ -173,7 +173,7 @@ def parse_project(path, vst_cache=None):
                 chain='Item FX' if 'ITEM' in stack else 'Other FX'; owner='Project/Item'
             occurrences.append({'plugin':plugin,'plugin_key':plugin_key,'plugin_id':identity_value,
                 'identity_type':identity_type,'library':library,'class_uid':class_uid,
-                'format':tag,'track':owner,'chain':chain,'project':str(path)})
+                'format':project_format,'track':owner,'chain':chain,'project':str(path)})
         if tag_match:
             tag=tag_match.group(1).upper()
             if tag != 'TRACK' and tag != 'MASTERFXCHAIN': stack.append(tag)
@@ -321,10 +321,17 @@ def norm(s):
     return re.sub(r'[^a-z0-9]+','',s)
 
 
-def project_plugin_format(tag):
-    """Normalize REAPER's VST tag to the installed-inventory format name."""
+def project_plugin_format(tag, label='', library=''):
+    """Infer the actual plugin format from REAPER's tag and VST header metadata."""
     tag=(tag or '').upper()
-    return 'VST2' if tag == 'VST' else tag
+    if tag == 'VST':
+        # REAPER can serialize VST3 plugins under the generic <VST tag.
+        if (label or '').strip().upper().startswith('VST3:'):
+            return 'VST3'
+        if Path(library or '').suffix.lower() == '.vst3':
+            return 'VST3'
+        return 'VST2'
+    return tag
 
 
 def compare_installed(installed, project_rows):
