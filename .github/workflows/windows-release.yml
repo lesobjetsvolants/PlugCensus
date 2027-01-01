@@ -36,24 +36,17 @@ jobs:
             throw "Invalid release version: $version (expected vMAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH)"
           }
 
-          $path = "PlugCensus.py"
-          $content = Get-Content -Path $path -Raw
-          $updated = [regex]::Replace(
-            $content,
-            '(?m)^APP_VERSION\s*=\s*"[^"]+"\s*$',
-            "APP_VERSION = `"$version`"",
-            1
-          )
-          if ($updated -eq $content) {
-            throw "Could not find APP_VERSION in PlugCensus.py"
-          }
-          Set-Content -Path $path -Value $updated -Encoding utf8
+          $sourcePath = "PlugCensus.py"
+          $buildPath = "PlugCensus_build.py"
+          $content = Get-Content -Path $sourcePath -Raw
+          $buildContent = "APP_VERSION = `"$version`"`r`n" + $content
+          Set-Content -Path $buildPath -Value $buildContent -Encoding utf8
 
       - name: Install PyInstaller
         run: python -m pip install --upgrade pyinstaller
 
       - name: Build Windows executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name PlugCensus PlugCensus.py
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name PlugCensus PlugCensus_build.py
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
