@@ -150,7 +150,9 @@ def parse_project(path, vst_cache=None):
                 plugin_key=f'VST3_UID:{class_uid}'
                 identity_type='VST3 class UID'
                 identity_value=class_uid
-            elif tag in ('VST','VST3') and cache_entry.get('numeric_id'):
+            elif tag == 'VST' and cache_entry.get('numeric_id'):
+                # REAPER's numeric VST cache IDs identify VST2 plugins only.
+                # Never apply them to VST3 entries, even if a filename happens to overlap.
                 plugin_key=f'VST_CACHE_ID:{cache_entry["numeric_id"]}:{lib_key}'
                 identity_type='REAPER VST cache ID'
                 identity_value=cache_entry['numeric_id']
@@ -319,19 +321,34 @@ def norm(s):
     return re.sub(r'[^a-z0-9]+','',s)
 
 
+def project_plugin_format(tag):
+    """Normalize REAPER's VST tag to the installed-inventory format name."""
+    tag=(tag or '').upper()
+    return 'VST2' if tag == 'VST' else tag
+
+
 def compare_installed(installed, project_rows):
-    """Conservative comparison: binary/library identity first, names as a fallback."""
+    """Compare plugins only within the same format; names never bridge VST2/VST3."""
     rows=list(project_rows)
-    used_libs={Path(r.get('library','')).name.lower() for r in rows if r.get('library')}
-    used_ids={r.get('plugin_id','') for r in rows if r.get('identity_type')=='REAPER VST cache ID'}
-    used_uids={r.get('class_uid','').upper() for r in rows if r.get('class_uid')}
-    used_names=[(r.get('plugin',''),norm(r.get('plugin',''))) for r in rows]
     for item in installed:
+        item_format=(item.get('format') or '').upper()
+        # Unknown DLLs cannot be confidently matched to a REAPER plugin entry.
+        if item_format not in ('VST2','VST3','CLAP'):
+            item['status']='No identity match'; item['matched']=''; item['match_type']='None'
+            continue
+
+        # Format filtering must happen before every identity/name fallback.
+        compatible_rows=[r for r in rows if project_plugin_format(r.get('format'))==item_format]
+        used_libs={Path(r.get('library','')).name.lower() for r in compatible_rows if r.get('library')}
+        used_ids={r.get('plugin_id','') for r in compatible_rows
+                  if item_format=='VST2' and r.get('identity_type')=='REAPER VST cache ID'}
+        used_names=[(r.get('plugin',''),norm(r.get('plugin',''))) for r in compatible_rows]
         lib=Path(item.get('path','')).name.lower()
         cache_entry=item.get('cache_entry',{})
-        item_id=cache_entry.get('numeric_id','')
-        name_norm=norm(item['name'])
-        # Installed binary basename and cached numeric ID are strongest where available.
+        item_id=cache_entry.get('numeric_id','') if item_format=='VST2' else ''
+        name_norm=norm(item.get('name',''))
+
+        # Installed binary basename and VST2 cache ID are strongest where available.
         if lib and lib in used_libs:
             item['status']='Used (library match)'; item['matched']=lib; item['match_type']='Library filename'
         elif item_id and item_id in used_ids:
@@ -665,17 +682,18 @@ class App:
             ids={r.get('plugin_id','') for r in occurrences if r.get('identity_type')=='REAPER VST cache ID' and r.get('plugin_id')}
             names={norm(r.get('plugin','')) for r in occurrences if norm(r.get('plugin',''))}
             match=None
+            formats=sorted({project_plugin_format(r.get('format'))
+                             for r in occurrences if r.get('format')})
             for item in self.installed:
                 path=item.get('path','')
-                # Unknown DLLs are inventoried separately, never matched to a project plugin.
+                # Never merge a VST2 project occurrence with a same-named VST3 (or vice versa).
+                if item.get('format') not in formats: continue
                 if item.get('format') not in ('VST2','VST3','CLAP'): continue
                 if path.casefold() in claimed: continue
-                cache_id=item.get('cache_entry',{}).get('numeric_id','')
+                cache_id=item.get('cache_entry',{}).get('numeric_id','') if item.get('format')=='VST2' else ''
                 if (Path(path).name.casefold() in libraries or (cache_id and cache_id in ids) or
                     (norm(item.get('name','')) in names)):
                     match=item; claimed.add(path.casefold()); break
-            formats=sorted({'VST2' if r.get('format')=='VST' else r.get('format','')
-                             for r in occurrences if r.get('format')})
             display_format=match.get('format') if match else ', '.join(formats)
             if display_format.startswith('VST2 ('):
                 display_format='VST2'
