@@ -375,7 +375,7 @@ def compare_installed(installed, project_rows):
 
 class App:
     def __init__(self, root):
-        self.root=root; root.title('PlugCensus — REAPER plugin usage & inventory'); set_window_icon(root); root.geometry('1200x760')
+        self.root=root; root.title(f'PlugCensus {globals().get("APP_VERSION", "dev")} — REAPER plugin usage & inventory'); set_window_icon(root); root.geometry('1200x760')
         self.settings=load_settings()
         saved_projects=self.settings.get('project_folders')
         if isinstance(saved_projects,list):
