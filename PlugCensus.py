@@ -8,7 +8,6 @@ PLUGIN_TAGS = {'VST','VST3','CLAP','JS','AU','DX','LV2','ARA','VIDEO_EFFECT'}
 PLUGIN_RE = re.compile(r'^\s*<(' + '|'.join(sorted(PLUGIN_TAGS)) + r')\s+(?:"([^"]+)"|([^\s>]+))', re.I)
 NAME_RE = re.compile(r'^\s*NAME\s+(?:"([^"]+)"|(.+?))\s*$', re.I)
 PLUGIN_EXTS = {'.dll', '.clap', '.vst3'}
-APP_VERSION = "1.1.1"
 
 # Persist scan folders and UI preferences locally in the user's profile.
 def settings_file():
@@ -376,7 +375,7 @@ def compare_installed(installed, project_rows):
 
 class App:
     def __init__(self, root):
-        self.root=root; root.title(f'PlugCensus {APP_VERSION} — REAPER plugin usage & inventory'); set_window_icon(root); root.geometry('1200x760')
+        self.root=root; root.title('PlugCensus — REAPER plugin usage & inventory'); set_window_icon(root); root.geometry('1200x760')
         self.settings=load_settings()
         saved_projects=self.settings.get('project_folders')
         if isinstance(saved_projects,list):
